@@ -1,6 +1,4 @@
 import { NextResponse } from "next/server";
-import fs from "fs";
-import path from "path";
 
 export interface MixmaxRecipient {
   email: string;
@@ -32,27 +30,51 @@ export interface MixmaxInsightsResponse {
   cachedAt?: string; // ISO string of when data was last fetched
 }
 
-// ── Cache helpers ──────────────────────────────────────────────────────────────
+// ── Cache helpers (Upstash Redis-backed) ──────────────────────────────────────
+//
+// Requires UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN env vars.
+// The cache is stored under the key "mixmax:cache" as a JSON string.
 
-const CACHE_FILE = path.join(process.cwd(), ".mixmax-cache.json");
+import { Redis } from "@upstash/redis";
 
-interface CacheFile {
-  fetchedAt: string; // ISO string
+function getRedis(): Redis | null {
+  if (!process.env.UPSTASH_REDIS_REST_URL || !process.env.UPSTASH_REDIS_REST_TOKEN) {
+    return null;
+  }
+  return new Redis({
+    url: process.env.UPSTASH_REDIS_REST_URL,
+    token: process.env.UPSTASH_REDIS_REST_TOKEN,
+  });
+}
+
+const REDIS_KEY = "mixmax:cache";
+
+export interface CacheFile {
+  fetchedAt: string;
   data: MixmaxInsightsResponse;
 }
 
-function readCache(): CacheFile | null {
+export async function readCache(): Promise<CacheFile | null> {
   try {
-    const raw = fs.readFileSync(CACHE_FILE, "utf-8");
-    return JSON.parse(raw) as CacheFile;
+    const redis = getRedis();
+    if (!redis) return null;
+    const value = await redis.get<CacheFile>(REDIS_KEY);
+    return value ?? null;
   } catch {
     return null;
   }
 }
 
-export function writeCache(data: MixmaxInsightsResponse): void {
-  const entry: CacheFile = { fetchedAt: new Date().toISOString(), data };
-  fs.writeFileSync(CACHE_FILE, JSON.stringify(entry), "utf-8");
+export async function writeCache(data: MixmaxInsightsResponse): Promise<void> {
+  try {
+    const redis = getRedis();
+    if (!redis) return;
+    const entry: CacheFile = { fetchedAt: new Date().toISOString(), data };
+    // Keep for 7 days as a safety net; freshness is controlled by isCacheFresh
+    await redis.set(REDIS_KEY, entry, { ex: 7 * 24 * 60 * 60 });
+  } catch (err) {
+    console.error("[Mixmax] writeCache failed:", err);
+  }
 }
 
 /**
@@ -63,7 +85,7 @@ export function writeCache(data: MixmaxInsightsResponse): void {
  *   - If current time is before today's 9:30 AM IST, use yesterday's 9:30 AM IST as the threshold.
  *   - Cache is fresh if fetchedAt >= threshold.
  */
-function isCacheFresh(fetchedAt: string): boolean {
+export function isCacheFresh(fetchedAt: string): boolean {
   const IST_OFFSET_MS = 5.5 * 60 * 60 * 1000; // UTC+5:30
 
   const now = Date.now();
@@ -132,57 +154,58 @@ export async function fetchFromMixmax(apiKey: string): Promise<MixmaxInsightsRes
   } while (cursor);
 
   // 2. For each sequence fetch recipients and aggregate stats
+  // Sequential + delay to avoid Mixmax 429 rate limits
   const recipientMap = new Map<string, MixmaxRecipient>();
 
-  await Promise.all(
-    sequences.map(async (seq) => {
-      let offset = 0;
-      const limit = 50;
-      while (true) {
-        const recipients: MixmaxApiRecipient[] = await mixmaxGet(
-          `/sequences/${seq._id}/recipients?limit=${limit}&offset=${offset}`,
-          apiKey
-        );
-        if (!Array.isArray(recipients) || recipients.length === 0) break;
+  for (const seq of sequences) {
+    let offset = 0;
+    const limit = 50;
+    while (true) {
+      const recipients: MixmaxApiRecipient[] = await mixmaxGet(
+        `/sequences/${seq._id}/recipients?limit=${limit}&offset=${offset}`,
+        apiKey
+      );
+      if (!Array.isArray(recipients) || recipients.length === 0) break;
 
-        for (const r of recipients) {
-          const email = r.to?.email ?? "";
-          if (!email) continue;
+      for (const r of recipients) {
+        const email = r.to?.email ?? "";
+        if (!email) continue;
 
-          let sent = 0, opened = 0, clicked = 0, replied = 0, bounced = 0;
-          let lastSentAt: number | null = null;
-          for (const stage of r.stages ?? []) {
-            if (stage.state === "sent" || stage.sentAt) {
-              sent++;
-              opened += stage.opens ?? 0;
-              clicked += stage.clicks ?? 0;
-              replied += stage.replied ?? 0;
-              bounced += stage.bounced ?? 0;
-              if (stage.sentAt && (!lastSentAt || stage.sentAt > lastSentAt)) {
-                lastSentAt = stage.sentAt;
-              }
+        let sent = 0, opened = 0, clicked = 0, replied = 0, bounced = 0;
+        let lastSentAt: number | null = null;
+        for (const stage of r.stages ?? []) {
+          if (stage.state === "sent" || stage.sentAt) {
+            sent++;
+            opened += stage.opens ?? 0;
+            clicked += stage.clicks ?? 0;
+            replied += stage.replied ?? 0;
+            bounced += stage.bounced ?? 0;
+            if (stage.sentAt && (!lastSentAt || stage.sentAt > lastSentAt)) {
+              lastSentAt = stage.sentAt;
             }
           }
-
-          const key = `${email}::${seq._id}`;
-          recipientMap.set(key, {
-            email,
-            name: r.to?.name ?? "",
-            sent,
-            opened,
-            clicked,
-            replied,
-            bounced,
-            sequenceName: seq.name,
-            lastSentAt,
-          });
         }
 
-        if (recipients.length < limit) break;
-        offset += limit;
+        const key = `${email}::${seq._id}`;
+        recipientMap.set(key, {
+          email,
+          name: r.to?.name ?? "",
+          sent,
+          opened,
+          clicked,
+          replied,
+          bounced,
+          sequenceName: seq.name,
+          lastSentAt,
+        });
       }
-    })
-  );
+
+      if (recipients.length < limit) break;
+      offset += limit;
+      await new Promise((res) => setTimeout(res, 300));
+    }
+    await new Promise((res) => setTimeout(res, 300));
+  }
 
   const recipients = Array.from(recipientMap.values()).sort(
     (a, b) => b.sent - a.sent
@@ -221,27 +244,21 @@ export async function GET() {
   }
 
   try {
-    // Serve from cache if still fresh
-    const cached = readCache();
+    const cached = await readCache();
     if (cached && isCacheFresh(cached.fetchedAt)) {
-      return NextResponse.json({
-        ...cached.data,
-        cachedAt: cached.fetchedAt,
-      });
+      return NextResponse.json({ ...cached.data, cachedAt: cached.fetchedAt });
     }
 
-    // Cache is stale or missing — fetch fresh data
     console.log("[Mixmax] Cache stale or missing, fetching from API…");
     const data = await fetchFromMixmax(apiKey);
-    writeCache(data);
+    await writeCache(data);
 
     return NextResponse.json({ ...data, cachedAt: new Date().toISOString() });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error";
     console.error("Mixmax API fetch failed:", message);
 
-    // If fetch fails but we have a stale cache, serve it rather than erroring
-    const cached = readCache();
+    const cached = await readCache();
     if (cached) {
       console.warn("[Mixmax] Serving stale cache after fetch failure");
       return NextResponse.json({ ...cached.data, cachedAt: cached.fetchedAt });

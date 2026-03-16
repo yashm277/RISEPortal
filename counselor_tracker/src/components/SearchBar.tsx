@@ -7,8 +7,8 @@ interface CounselorOption {
   companyName: string;
   slug: string;
   counselorId: string;
-  poc: string[];
-  followUpStatus: string;
+  pocNames: string[];
+  pocEmails: string[];
 }
 
 export default function SearchBar({
@@ -22,9 +22,12 @@ export default function SearchBar({
   const inputRef = useRef<HTMLInputElement>(null);
   const router = useRouter();
 
+  const q = query.toLowerCase();
   const filtered = query.length > 0
     ? counselors.filter((c) =>
-        c.companyName.toLowerCase().includes(query.toLowerCase())
+        c.companyName.toLowerCase().includes(q) ||
+        c.pocNames.some((n) => n.toLowerCase().includes(q)) ||
+        c.pocEmails.some((e) => e.toLowerCase().includes(q))
       )
     : [];
 
@@ -58,7 +61,7 @@ export default function SearchBar({
       <input
         ref={inputRef}
         type="text"
-        placeholder="Search for a partner..."
+        placeholder="Search by company, name, or email..."
         value={query}
         onChange={(e) => {
           setQuery(e.target.value);
@@ -66,7 +69,6 @@ export default function SearchBar({
         }}
         onFocus={() => setIsOpen(true)}
         onBlur={() => {
-          // Delay closing so click events on dropdown can fire
           setTimeout(() => setIsOpen(false), 200);
         }}
         onKeyDown={handleKeyDown}
@@ -78,23 +80,19 @@ export default function SearchBar({
             <button
               key={counselor.counselorId}
               onMouseDown={() => navigate(counselor)}
-              className={`w-full px-5 py-3 text-left hover:bg-rise-cream transition-colors flex items-center justify-between ${
+              className={`w-full px-5 py-3 text-left hover:bg-rise-cream transition-colors ${
                 index === selectedIndex ? "bg-rise-cream" : ""
               }`}
             >
-              <div>
-                <p className="font-medium text-rise-black">
-                  {counselor.companyName}
-                </p>
-                <p className="text-xs text-rise-brown mt-0.5">
-                  POC: {counselor.poc.length > 0 ? counselor.poc.join(", ") : "—"}
-                </p>
-              </div>
-              {counselor.followUpStatus && (
-                <span className="text-xs px-2 py-1 rounded-full bg-rise-cream text-rise-brown">
-                  {counselor.followUpStatus}
-                </span>
-              )}
+              <p className="font-medium text-rise-black">
+                {counselor.companyName}
+              </p>
+              <p className="text-xs text-rise-brown mt-0.5">
+                Contacts: {counselor.pocNames.length > 0 ? counselor.pocNames.join(", ") : "—"}
+              </p>
+              <p className="text-xs text-rise-brown mt-0.5">
+                Email: {counselor.pocEmails.length > 0 ? counselor.pocEmails.join(", ") : "—"}
+              </p>
             </button>
           ))}
         </div>

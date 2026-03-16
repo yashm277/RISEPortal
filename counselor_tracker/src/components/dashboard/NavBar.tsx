@@ -4,22 +4,27 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
-export default function NavBar({ secret }: { secret: string }) {
+export default function NavBar({ secret, role }: { secret: string; role: "admin" | "user" }) {
   const pathname = usePathname();
-  const basePath = `/dashboard/${secret}`;
+  const basePath = `/${secret}`;
   const isSearch = pathname.endsWith("/search");
   const isInsights = pathname.includes("/insights");
+  const isPipeline = pathname.includes("/student-pipeline");
+  const isDashboard = pathname.includes("/dashboard") && !isSearch && !isInsights && !isPipeline;
 
-  const tabs = [
-    { label: "Dashboard", href: basePath, active: !isSearch && !isInsights },
-    { label: "Search", href: `${basePath}/search`, active: isSearch },
-    { label: "Insights", href: `${basePath}/insights/mixmax`, active: isInsights },
+  const allTabs = [
+    { label: "Dashboard", href: `${basePath}/dashboard`, active: isDashboard, adminOnly: true },
+    { label: "Search", href: `${basePath}/search`, active: isSearch, adminOnly: true },
+    { label: "Student Pipeline", href: `${basePath}/student-pipeline`, active: isPipeline, adminOnly: false },
+    { label: "Insights", href: `${basePath}/insights/mixmax`, active: isInsights, adminOnly: true },
   ];
+
+  const tabs = role === "admin" ? allTabs : allTabs.filter((t) => !t.adminOnly);
 
   return (
     <nav className="bg-white border-b border-gray-200 sticky top-0 z-50">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 flex items-center h-14 gap-8">
-        <Link href={basePath} className="flex items-center gap-2 shrink-0">
+        <Link href={`${basePath}/dashboard`} className="flex items-center gap-2 shrink-0">
           <Image
             src="/rise-logo.png"
             alt="RISE Logo"
