@@ -6,15 +6,22 @@ export interface Counselor {
   companyName: string;
   firstName: string;
   email: string;
-  phone: string;
   scholarshipAmount: number | null;
   referralAmount: number | null;
-  poc: string[]; // RISE point(s) of contact
+  pocNames: string[]; // Full Names (Contact DB) lookup
+  pocEmails: string[]; // Emails (Contact DB) lookup
+  pocRecordIds: string[]; // Linked contact record IDs from POC field (for writing back)
+  risePoc: string[]; // POC (RISE) field — internal RISE team members assigned
   country: string;
   capacity: string; // Expected Number field
   followUpStatus: string;
   studentInterview: string;
+  shareBrochure: string;
+  sharePayment: string;
+  studentMixMaxAddin: string;
   mouUrl: string | null;
+  partnerType: string;
+  workshopType: string;
   slug: string; // auto-generated from company name
 }
 
@@ -34,6 +41,17 @@ export interface Conversation {
   notes: string;
   attendee: string;
   companyName: string;
+}
+
+export interface Contact {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  position: string;
+  eFname: string;
+  outreachOptIn: boolean;
+  leadId: string;
 }
 
 export interface PartnerData {

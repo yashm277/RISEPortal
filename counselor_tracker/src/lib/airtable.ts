@@ -18,6 +18,7 @@ export async function fetchAllRecords(
   options?: {
     fields?: string[];
     filterByFormula?: string;
+    view?: string;
   }
 ): Promise<AirtableRecord[]> {
   const allRecords: AirtableRecord[] = [];
@@ -32,6 +33,9 @@ export async function fetchAllRecords(
     }
     if (options?.filterByFormula) {
       params.set("filterByFormula", options.filterByFormula);
+    }
+    if (options?.view) {
+      params.set("view", options.view);
     }
     if (offset) {
       params.set("offset", offset);
@@ -113,4 +117,24 @@ export async function updateRecord(
   }
 
   return res.json();
+}
+
+export async function deleteRecord(
+  baseId: string,
+  tableId: string,
+  recordId: string,
+  token?: string
+): Promise<void> {
+  const url = `${BASE_URL}/${baseId}/${tableId}/${recordId}`;
+  const res = await fetch(url, {
+    method: "DELETE",
+    headers: {
+      Authorization: `Bearer ${token || AIRTABLE_TOKEN}`,
+    },
+  });
+
+  if (!res.ok) {
+    const error = await res.text();
+    throw new Error(`Airtable delete error (${res.status}): ${error}`);
+  }
 }
